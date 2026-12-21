@@ -2337,6 +2337,20 @@ var qrcode = function() {
   .connbadge{position:absolute;top:10px;right:10px;background:rgba(0,0,0,.6);color:#fff;font-size:12px;font-weight:600;padding:4px 10px;border-radius:20px}
   .connbadge.relay{color:#fbbf24}
   video.mirror{transform:scaleX(-1)}
+  .namebadge{position:absolute;left:10px;bottom:10px;background:rgba(0,0,0,.6);color:#fff;font-size:13px;font-weight:700;padding:4px 10px;border-radius:20px}
+  .namebadge:empty{display:none}
+  .thumbs{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:4px 0 6px}
+  .tile{position:relative;border-radius:10px;overflow:hidden;background:#000;aspect-ratio:16/9;cursor:pointer;border:2px solid transparent}
+  .tile.focus{border-color:var(--accent)}
+  .tile video{width:100%;height:100%;object-fit:cover;display:block}
+  .tile .tname{position:absolute;left:4px;bottom:4px;right:4px;font-size:11px;color:#fff;background:rgba(0,0,0,.55);border-radius:6px;padding:2px 6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:#777;margin-right:4px;vertical-align:middle}
+  .dot.on{background:var(--accent)} .dot.bad{background:var(--warn)}
+  .tile.ping{animation:ping 1s 3}
+  @keyframes ping{50%{border-color:var(--warn)}}
+  .camrow{display:flex;align-items:center;gap:8px;padding:10px 0;border-bottom:1px solid var(--line)}
+  .camrow>div{flex:1;font-size:15px} .camrow small{color:var(--sub);font-size:12px}
+  #camList:not(:empty){margin-bottom:12px}
   .recbadge{position:absolute;top:10px;left:10px;background:rgba(0,0,0,.6);color:var(--warn);font-size:13px;font-weight:700;padding:4px 10px;border-radius:20px}
   .row{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
   .row>*{flex:1}
@@ -2385,6 +2399,8 @@ var qrcode = function() {
   <div class="card">
     <h2>這支手機當監視器</h2>
     <p>放在要看的地方，插著電，畫面保持開著。</p>
+    <span class="fieldlabel">這支監視器的名稱（有多支時用來分辨）</span>
+    <input type="text" id="camName" maxlength="12" placeholder="例如：客廳、臥室、門口">
     <span class="fieldlabel">觀看密碼（至少 4 碼，觀看端要輸入）</span>
     <input type="password" id="camPin" inputmode="numeric" placeholder="設定觀看密碼" autocomplete="new-password">
     <label class="opt"><input type="checkbox" id="useMic"> 同時收音</label>
@@ -2409,11 +2425,13 @@ var qrcode = function() {
 
   <div class="card">
     <h2>用這支手機觀看</h2>
-    <p>輸入監視器上的 6 碼代碼和觀看密碼。</p>
+    <div id="camList"></div>
+    <button class="primary full" id="btnWatchAll" hidden>觀看全部</button>
+    <p style="margin-top:14px">新增監視器：輸入監視器上的 6 碼代碼和觀看密碼。</p>
     <input type="text" class="codebox" id="codeIn" maxlength="6" placeholder="代碼，例如 k7m2pa" autocomplete="off">
     <input type="password" id="pinIn" inputmode="numeric" placeholder="觀看密碼" autocomplete="current-password">
-    <label class="opt"><input type="checkbox" id="rememberPin" checked> 在這支手機記住密碼</label>
-    <button class="full" id="btnView">連線觀看</button>
+    <label class="opt"><input type="checkbox" id="rememberPin" checked> 在這支手機記住這支監視器（含密碼）</label>
+    <button class="full" id="btnView">加入並觀看</button>
   </div>
 
   <div class="card">
@@ -2428,7 +2446,7 @@ var qrcode = function() {
 
 <!-- 監視端 -->
 <section class="screen wrap" id="cam" hidden>
-  <h1>監視中</h1>
+  <h1 id="camTitle">監視中</h1>
   <div class="tip" id="iosTip" hidden>
     📱 iPhone 要一直監視，請先設定：<br>
     1. 設定 › 螢幕顯示與亮度 › 自動鎖定 › <b>永不</b><br>
@@ -2480,10 +2498,12 @@ var qrcode = function() {
   <h1>即時畫面</h1>
   <div class="vbox">
     <video class="live" id="viewVideo" autoplay playsinline muted></video>
+    <div class="namebadge" id="mainName"></div>
     <div class="recbadge" id="viewRecBadge" hidden>● 錄影中 00:00</div>
     <div class="connbadge" id="connBadge" hidden></div>
   </div>
   <div class="status" id="viewStatus">連線中…</div>
+  <div class="thumbs" id="thumbs"></div>
   <div class="row">
     <button id="btnViewRec">⏺ 錄影</button>
     <button id="btnSnap">📸 截圖</button>
@@ -2580,7 +2600,7 @@ async function renderLib(containerId, source){
   for(const it of items){
     const u = URL.createObjectURL(it.blob); urls[containerId].push(u);
     const el = document.createElement('div'); el.className = 'item';
-    const label = it.type === 'video' ? (it.auto ? '動靜 ' : '') + durStr(it.dur) : '截圖';
+    const label = (it.camName && source === 'view' ? it.camName + ' · ' : '') + (it.type === 'video' ? (it.auto ? '動靜 ' : '') + durStr(it.dur) : '截圖');
     const cloud = it.source === 'cam' && it.type === 'video' && cloudOn() ? `<span class="cloud">${it.uploaded ? '☁️' : '⏳'}</span>` : '';
     el.innerHTML = `<div class="thumb">${it.type === 'video'
         ? `<video src="${u}#t=0.1" preload="metadata" muted playsinline></video><div class="play">▶</div>`
@@ -2595,7 +2615,8 @@ function fileName(it){
   const d = new Date(it.t), p = n => String(n).padStart(2,'0');
   const stamp = `${d.getFullYear()}${p(d.getMonth()+1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
   const ext = it.type === 'image' ? 'jpg' : (it.blob.type.includes('mp4') ? 'mp4' : 'webm');
-  return `cam-${stamp}${it.auto ? '-motion' : ''}.${ext}`;
+  const who = it.camName ? '-' + String(it.camName).replace(/[^\p{L}\p{N}_-]+/gu, '') : '';
+  return `cam${who}-${stamp}${it.auto ? '-motion' : ''}.${ext}`;
 }
 function openPlayer(it, u){
   $('#playerBody').innerHTML = it.type === 'video' ? `<video src="${u}" controls autoplay playsinline></video>` : `<img src="${u}">`;
@@ -2648,13 +2669,14 @@ function badgeTick(badge, rec){
 }
 
 /* ---------- Google 雲端硬碟備份 ---------- */
+function camName(){ return (store('camName') || '').trim() || '監視器'; }
 function cloudOn(){ return !!(store('cloudUrl') && store('cloudKey')); }
 function blobToBase64(blob){
   return new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(String(fr.result).split(',')[1]); fr.onerror = rej; fr.readAsDataURL(blob); });
 }
 async function cloudPost(payload){
   const url = store('cloudUrl');
-  const body = JSON.stringify(Object.assign({ key: store('cloudKey') }, payload));
+  const body = JSON.stringify(Object.assign({ key: store('cloudKey'), cam: (typeof code !== 'undefined' && code) || '', camLabel: camName() }, payload));
   // 用 text/plain 送出，避免瀏覽器的跨網域預檢
   const r = await fetch(url, { method: 'POST', body, headers: { 'Content-Type': 'text/plain;charset=utf-8' }, redirect: 'follow' });
   const j = await r.json();
@@ -2839,7 +2861,7 @@ function createCamPeer(){
       const expect = await pinProof(code, camPin, nonce);
       if(d.proof === expect){
         authed = true; clearTimeout(kill); failCount = 0;
-        conns.push(conn); conn.send({ type: 'ok' }); conn.send({ type: 'hb', t: Date.now() });
+        conns.push(conn); conn.send({ type: 'ok', name: camName() }); conn.send({ type: 'hb', t: Date.now() });
         conn._call = peer.call(conn.peer, stream); updateViewers();
       }else{
         failCount++;
@@ -2866,6 +2888,8 @@ async function startCamera(){
   camPin = $('#camPin').value.trim();
   if(camPin.length < 4){ alert('請先設定至少 4 碼的觀看密碼'); $('#camPin').focus(); return; }
   store('camPin', camPin);
+  store('camName', $('#camName').value.trim() || null);
+  $('#camTitle').textContent = '監視中 · ' + camName();
   store('cloudUrl', $('#cloudUrl').value.trim() || null); store('cloudKey', $('#cloudKey').value.trim() || null);
   show('cam');
   $('#iosTip').hidden = !isIOS;
@@ -2886,6 +2910,7 @@ $('#btnNewCode').onclick = () => {
   if(!confirm('換新代碼後，舊的連結和 QR code 都會失效，正在看的人也會斷線。確定？')) return;
   conns.forEach(c => { try{ c.close(); }catch(e){} }); conns = [];
   camPeer && camPeer.destroy();
+  if(cloudOn()) cloudPost({ action: 'stop' }).catch(() => {});
   code = rid(); store('camCode', code);
   showCode(); createCamPeer(); sendHb();
 };
@@ -2895,7 +2920,7 @@ let camRec = null, camRecTimer = null, camRecManual = false;
 function camStartRec(manual){
   camRecManual = manual;
   camRec = startRecording(stream, 1000000, async (blob, dur, t0) => {
-    await saveMedia({ id: t0 + '-' + rid(), source: 'cam', type: 'video', auto: !manual, t: t0, dur, blob, uploaded: false });
+    await saveMedia({ id: t0 + '-' + rid(), source: 'cam', type: 'video', auto: !manual, t: t0, dur, blob, uploaded: false, camName: camName() });
     renderLib('camLib', 'cam');
     processUploads();
   });
@@ -2914,7 +2939,7 @@ $('#btnCamRec').onclick = () => { if(!stream) return; camRec ? camStopRec() : ca
 $('#btnCamSnap').onclick = async () => {
   const b = await snapshotBlob($('#camVideo')); if(!b) return;
   const t = Date.now();
-  await saveMedia({ id: t + '-' + rid(), source: 'cam', type: 'image', t, blob: b });
+  await saveMedia({ id: t + '-' + rid(), source: 'cam', type: 'image', t, blob: b, camName: camName() });
   renderLib('camLib', 'cam');
 };
 
@@ -2977,8 +3002,8 @@ $('#btnStopCam').onclick = () => {
   show('home');
 };
 
-/* ---------- 觀看端 ---------- */
-let viewPeer, viewConn, viewCode, viewPin, audioCtx, viewStream, viewRec = null;
+/* ---------- 觀看端（可同時看多支監視器） ---------- */
+let audioCtx, viewRec = null, viewActive = false, cams = [], focused = null;
 function viewStatus(t){ $('#viewStatus').textContent = t; }
 function beep(){
   try{
@@ -2990,93 +3015,147 @@ function beep(){
     o.start(); o.stop(audioCtx.currentTime + 0.6);
   }catch(e){}
 }
-let viewActive = false, viewOnline = false, lastHb = 0, retryTimer = null, offlineSince = 0, viewDenied = false;
 function alarm(){ beep(); setTimeout(beep, 700); setTimeout(beep, 1400); navigator.vibrate && navigator.vibrate([400,200,400,200,400]); }
 function flash(){ document.body.classList.remove('alertflash'); void document.body.offsetWidth; document.body.classList.add('alertflash'); }
-function startViewer(c, pin){
-  viewCode = (c || '').trim().toLowerCase(); viewPin = (pin || '').trim();
-  if(viewCode.length !== 6){ alert('請輸入 6 碼代碼'); return; }
-  if(viewPin.length < 4){ alert('請輸入觀看密碼'); return; }
-  store('pin-' + viewCode, $('#rememberPin').checked ? viewPin : null);
+
+// 存在這支手機的監視器清單
+function savedCams(){ try{ return JSON.parse(store('cams') || '[]'); }catch(e){ return []; } }
+function saveCams(list){ store('cams', JSON.stringify(list)); }
+function upsertCam(c){
+  const list = savedCams(); const i = list.findIndex(x => x.code === c.code);
+  if(i >= 0) list[i] = Object.assign(list[i], c); else list.push(c);
+  saveCams(list);
+}
+
+class CamView {
+  constructor(c){
+    Object.assign(this, { code: c.code, pin: c.pin, name: c.name || c.code, remember: c.remember !== false,
+      online: false, offlineSince: 0, lastHb: 0, denied: false, stream: null, status: '連線中…', peer: null, conn: null, call: null });
+    this.tile = document.createElement('div'); this.tile.className = 'tile';
+    this.tile.innerHTML = `<video autoplay playsinline muted></video><div class="tname"><i class="dot"></i><span></span></div>`;
+    this.tile.onclick = () => focusCam(this);
+    $('#thumbs').appendChild(this.tile);
+    this.renderTile();
+    this.connect();
+  }
+  renderTile(){
+    this.tile.querySelector('span').textContent = this.name;
+    this.tile.querySelector('.dot').className = 'dot ' + (this.denied ? 'bad' : this.online ? 'on' : this.offlineSince ? 'bad' : '');
+    this.tile.classList.toggle('focus', this === focused);
+    if(this === focused){ $('#mainName').textContent = this.name; }
+  }
+  setStatus(t){ this.status = t; if(this === focused) viewStatus(t); }
+  connect(){
+    clearTimeout(this.retryTimer);
+    if(!this.offlineSince) this.setStatus('連線中…');
+    try{ this.peer && this.peer.destroy(); }catch(e){}
+    const peer = this.peer = new Peer();
+    const cur = () => peer === this.peer && viewActive && cams.includes(this);
+    peer.on('open', () => {
+      if(!cur()) return;
+      const conn = this.conn = peer.connect(PREFIX + this.code, { reliable: true });
+      conn.on('open', () => { if(cur() && !this.offlineSince) this.setStatus('驗證密碼中…'); });
+      conn.on('data', async d => {
+        if(!d || !cur()) return;
+        if(d.type === 'challenge'){ conn.send({ type: 'auth', proof: await pinProof(this.code, this.pin, d.nonce) }); }
+        else if(d.type === 'hb'){ this.lastHb = Date.now(); }
+        else if(d.type === 'ok'){
+          this.lastHb = Date.now();
+          if(d.name && d.name !== this.name){ this.name = d.name; if(this.remember) upsertCam({ code: this.code, name: d.name }); this.renderTile(); }
+          if(!this.offlineSince) this.setStatus('已連線，等待畫面…');
+        }
+        else if(d.type === 'facing'){ this.setStatus(d.facing === 'user' ? '📷 已切到前鏡頭' : '📷 已切到後鏡頭'); }
+        else if(d.type === 'denied'){
+          this.denied = true; clearTimeout(this.retryTimer);
+          this.setStatus(d.reason === 'locked' ? '⛔ 密碼錯太多次，監視端暫停連線 10 分鐘' : '⛔ 密碼錯誤，請到首頁刪掉這支再重新加入');
+          this.renderTile();
+        }
+        else if(d.type === 'motion'){
+          $('#noEvents').hidden = true;
+          const el = document.createElement('div'); el.className = 'item';
+          el.innerHTML = `<div class="thumb"><img src="${d.img}"><span class="tag"></span></div><div class="meta">${timeStr(d.t)}</div>`;
+          el.querySelector('.tag').textContent = this.name;
+          el.querySelector('.thumb').onclick = () => { $('#playerBody').innerHTML = `<img src="${d.img}">`; $('#playerInfo').textContent = this.name + ' · ' + timeStr(d.t) + ' 偵測到動靜'; $('#playerDl').href = d.img; $('#playerDl').download = 'motion-' + d.t + '.jpg'; $('#player').hidden = false; };
+          $('#viewEvents').prepend(el);
+          while($('#viewEvents').children.length > 30) $('#viewEvents').lastChild.remove();
+          this.setStatus('⚠️ ' + timeStr(d.t) + ' 偵測到動靜');
+          if(this !== focused) viewStatus(`⚠️ ${this.name}：${timeStr(d.t)} 偵測到動靜（點下方小畫面切過去）`);
+          beep(); navigator.vibrate && navigator.vibrate([200,100,200]); flash();
+          this.tile.classList.remove('ping'); void this.tile.offsetWidth; this.tile.classList.add('ping');
+        }
+      });
+      conn.on('close', () => { if(cur() && !this.denied) this.markOffline('連線中斷'); });
+    });
+    peer.on('call', call => {
+      if(!cur()) return;
+      call.answer(); this.call = call;
+      call.on('stream', s => {
+        this.stream = s; this.tile.querySelector('video').srcObject = s; this.lastHb = Date.now();
+        if(this === focused) $('#viewVideo').srcObject = s;
+        if(this.offlineSince){
+          this.setStatus(`✅ 已恢復（離線約 ${durStr(Date.now() - this.offlineSince)}）`);
+          if(this !== focused) viewStatus(`✅ ${this.name} 已恢復`);
+          beep(); this.offlineSince = 0;
+        }else this.setStatus('🟢 即時畫面');
+        this.online = true; this.renderTile();
+        if(this === focused) setTimeout(updateConnType, 1500);
+      });
+    });
+    peer.on('error', e => {
+      if(!cur()) return;
+      this.markOffline(e.type === 'peer-unavailable' ? '找不到監視器' : '網路錯誤');
+    });
+  }
+  markOffline(why){
+    if(!viewActive || this.denied) return;
+    if(this === focused) viewStopRec();
+    if(this.online || !this.offlineSince){
+      this.offlineSince = Date.now();
+      alarm(); flash();
+      if(this !== focused) viewStatus(`⚠️ ${this.name} 已離線`);
+    }
+    this.online = false; this.renderTile();
+    this.setStatus(`⚠️ 已離線（${timeStr(this.offlineSince)}）${why ? '：' + why : ''}，自動重連中…`);
+    clearTimeout(this.retryTimer);
+    this.retryTimer = setTimeout(() => { if(viewActive && !this.online) this.connect(); }, 15000);
+  }
+  destroy(){ clearTimeout(this.retryTimer); try{ this.peer && this.peer.destroy(); }catch(e){} this.tile.remove(); }
+}
+
+function focusCam(c){
+  if(focused === c) return;
+  viewStopRec();
+  focused = c;
+  $('#viewVideo').srcObject = c.stream || null;
+  cams.forEach(x => x.renderTile());
+  viewStatus(c.status);
+  updateConnType();
+}
+function startViewing(list){
+  list = list.filter(c => c.code && c.pin);
+  if(!list.length){ alert('沒有可以觀看的監視器（需要代碼和密碼）'); return; }
   try{ audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)(); }catch(e){}
+  stopViewing();
+  viewActive = true;
   show('viewer');
   renderLib('viewLib', 'view');
-  viewActive = true; viewOnline = false; offlineSince = 0; viewDenied = false;
-  viewerConnect();
+  $('#noEvents').hidden = false; $('#viewEvents').innerHTML = '';
+  cams = []; focused = null;
+  list.forEach(c => cams.push(new CamView(c)));
+  $('#thumbs').hidden = cams.length < 2;
+  focusCam(cams[0]);
 }
-// 監視器斷線：響聲、震動、自動重連
-function markOffline(why){
-  if(!viewActive || viewDenied) return;
-  viewStopRec();
-  if(viewOnline || !offlineSince){
-    offlineSince = Date.now();
-    alarm(); flash();
-  }
-  viewOnline = false;
-  viewStatus(`⚠️ 監視器已離線（${timeStr(offlineSince)}）${why ? '：' + why : ''}，自動重連中…`);
-  clearTimeout(retryTimer);
-  retryTimer = setTimeout(() => { if(viewActive && !viewOnline) viewerConnect(); }, 15000);
+function stopViewing(){
+  viewActive = false; viewStopRec();
+  cams.forEach(c => c.destroy()); cams = []; focused = null;
+  $('#viewVideo').srcObject = null; $('#connBadge').hidden = true;
 }
-function viewerConnect(){
-  clearTimeout(retryTimer);
-  if(!offlineSince) viewStatus('連線中…');
-  try{ viewPeer && viewPeer.destroy(); }catch(e){}
-  const peer = viewPeer = new Peer();
-  const cur = () => peer === viewPeer && viewActive;
-  peer.on('open', () => {
-    if(!cur()) return;
-    const conn = viewConn = peer.connect(PREFIX + viewCode, { reliable: true });
-    conn.on('open', () => { if(!offlineSince) viewStatus('驗證密碼中…'); });
-    conn.on('data', async d => {
-      if(!d) return;
-      if(d.type === 'challenge'){ conn.send({ type: 'auth', proof: await pinProof(viewCode, viewPin, d.nonce) }); }
-      else if(d.type === 'hb'){ lastHb = Date.now(); }
-      else if(d.type === 'facing'){ viewStatus(d.facing === 'user' ? '📷 已切到前鏡頭' : '📷 已切到後鏡頭'); }
-      else if(d.type === 'ok'){ lastHb = Date.now(); if(!offlineSince) viewStatus('已連線，等待畫面…'); }
-      else if(d.type === 'denied'){
-        viewDenied = true; clearTimeout(retryTimer);
-        viewStatus(d.reason === 'locked' ? '⛔ 密碼錯太多次，監視端暫停連線 10 分鐘' : '⛔ 密碼錯誤');
-        store('pin-' + viewCode, null);
-      }
-      else if(d.type === 'motion'){
-        $('#noEvents').hidden = true;
-        const el = document.createElement('div'); el.className = 'item';
-        el.innerHTML = `<div class="thumb"><img src="${d.img}"></div><div class="meta">${timeStr(d.t)}</div>`;
-        el.querySelector('.thumb').onclick = () => { $('#playerBody').innerHTML = `<img src="${d.img}">`; $('#playerInfo').textContent = timeStr(d.t) + ' 偵測到動靜'; $('#playerDl').href = d.img; $('#playerDl').download = 'motion-' + d.t + '.jpg'; $('#player').hidden = false; };
-        $('#viewEvents').prepend(el);
-        while($('#viewEvents').children.length > 30) $('#viewEvents').lastChild.remove();
-        viewStatus('⚠️ ' + timeStr(d.t) + ' 偵測到動靜');
-        beep(); navigator.vibrate && navigator.vibrate([200,100,200]); flash();
-      }
-    });
-    conn.on('close', () => { if(cur() && !viewDenied) markOffline('連線中斷'); });
-  });
-  peer.on('call', call => {
-    if(!cur()) return;
-    call.answer();
-    viewCall = call;
-    call.on('stream', s => {
-      viewStream = s; $('#viewVideo').srcObject = s; lastHb = Date.now();
-      if(offlineSince){
-        viewStatus(`✅ 監視器已恢復（離線約 ${durStr(Date.now() - offlineSince)}）`);
-        beep(); offlineSince = 0;
-      }else viewStatus('🟢 即時畫面');
-      viewOnline = true;
-      setTimeout(updateConnType, 1500);
-    });
-  });
-  peer.on('error', e => {
-    if(!cur()) return;
-    if(e.type === 'peer-unavailable') markOffline('找不到監視器');
-    else markOffline('網路錯誤');
-  });
-}
-// 連線方式：直連 or 轉接，順便顯示延遲
-let viewCall = null;
+
+// 連線方式：直連 or 轉接，順便顯示延遲（只看目前放大的那支）
 async function updateConnType(){
   const badge = $('#connBadge');
-  const pc = viewCall && viewCall.peerConnection;
-  if(!viewActive || !viewOnline || !pc){ badge.hidden = true; return; }
+  const pc = focused && focused.call && focused.call.peerConnection;
+  if(!viewActive || !focused || !focused.online || !pc){ badge.hidden = true; return; }
   try{
     const stats = await pc.getStats();
     let pair = null;
@@ -3095,15 +3174,19 @@ async function updateConnType(){
 setInterval(updateConnType, 5000);
 // 每 5 秒檢查心跳：超過 20 秒沒收到就當作離線
 setInterval(() => {
-  if(!viewActive || !viewOnline || document.visibilityState !== 'visible') return;
-  if(Date.now() - lastHb > 20000) markOffline('沒有回應');
+  if(!viewActive || document.visibilityState !== 'visible') return;
+  cams.forEach(c => { if(c.online && Date.now() - c.lastHb > 20000) c.markOffline('沒有回應'); });
 }, 5000);
 // 觀看端自己的手機鎖過螢幕，回來時直接重連，不要誤報離線
 document.addEventListener('visibilitychange', () => {
-  if(!viewActive || viewDenied || document.visibilityState !== 'visible') return;
-  lastHb = Date.now();
-  if(!viewConn || !viewConn.open){ viewOnline = false; viewerConnect(); }
+  if(!viewActive || document.visibilityState !== 'visible') return;
+  cams.forEach(c => {
+    if(c.denied) return;
+    c.lastHb = Date.now();
+    if(!c.conn || !c.conn.open){ c.online = false; c.connect(); }
+  });
 });
+
 let viewRecTimer;
 function viewStopRec(){
   clearTimeout(viewRecTimer);
@@ -3113,9 +3196,10 @@ function viewStopRec(){
 }
 $('#btnViewRec').onclick = () => {
   if(viewRec) return viewStopRec();
-  if(!viewStream){ alert('還沒收到畫面'); return; }
-  viewRec = startRecording(viewStream, 1500000, async (blob, dur, t0) => {
-    await saveMedia({ id: t0 + '-' + rid(), source: 'view', type: 'video', t: t0, dur, blob });
+  if(!focused || !focused.stream){ alert('還沒收到畫面'); return; }
+  const name = focused.name;
+  viewRec = startRecording(focused.stream, 1500000, async (blob, dur, t0) => {
+    await saveMedia({ id: t0 + '-' + rid(), source: 'view', type: 'video', t: t0, dur, blob, camName: name });
     renderLib('viewLib', 'view');
   });
   if(!viewRec) return;
@@ -3126,22 +3210,20 @@ $('#btnViewRec').onclick = () => {
 $('#btnSnap').onclick = async () => {
   const b = await snapshotBlob($('#viewVideo')); if(!b) return;
   const t = Date.now();
-  await saveMedia({ id: t + '-' + rid(), source: 'view', type: 'image', t, blob: b });
+  await saveMedia({ id: t + '-' + rid(), source: 'view', type: 'image', t, blob: b, camName: focused && focused.name });
   renderLib('viewLib', 'view');
 };
 $('#btnRemoteFlip').onclick = () => {
-  if(viewConn && viewConn.open && viewOnline){ viewConn.send({ type: 'flip' }); viewStatus('📷 已請監視器切換鏡頭…'); }
+  if(focused && focused.conn && focused.conn.open && focused.online){ focused.conn.send({ type: 'flip' }); focused.setStatus('📷 已請監視器切換鏡頭…'); }
   else alert('還沒連上監視器');
 };
 $('#btnUnmute').onclick = () => {
   const v = $('#viewVideo'); v.muted = !v.muted;
   $('#btnUnmute').textContent = v.muted ? '🔈 開聲音' : '🔇 靜音';
 };
-$('#btnRetry').onclick = () => { viewStopRec(); viewDenied = false; viewActive = true; viewerConnect(); };
+$('#btnRetry').onclick = () => { if(!focused) return; viewStopRec(); focused.denied = false; focused.connect(); };
 $('#btnBack').onclick = () => {
-  viewActive = false; clearTimeout(retryTimer); offlineSince = 0;
-  viewStopRec();
-  viewPeer && viewPeer.destroy(); viewStream = null; $('#viewVideo').srcObject = null;
+  stopViewing();
   history.replaceState(null, '', location.pathname); show('home');
 };
 
@@ -3152,15 +3234,48 @@ document.querySelectorAll('#homeTabs button').forEach(b => b.onclick = () => {
   document.querySelectorAll('#homeTabs button').forEach(x => x.classList.toggle('on', x === b));
   renderLib('homeLib', homeSrc);
 });
+function renderCamList(){
+  const list = savedCams(), box = $('#camList');
+  box.innerHTML = '';
+  list.forEach(c => {
+    const el = document.createElement('div'); el.className = 'camrow';
+    el.innerHTML = `<div><b></b><small></small></div><button class="sm watch">看這支</button><button class="sm del">刪除</button>`;
+    el.querySelector('b').textContent = c.name || c.code;
+    el.querySelector('small').textContent = ' ' + c.code + (c.pin ? '' : '（沒有記住密碼）');
+    el.querySelector('.watch').onclick = () => startViewing([c]);
+    el.querySelector('.del').onclick = () => { if(confirm(`刪除「${c.name || c.code}」？`)){ saveCams(savedCams().filter(x => x.code !== c.code)); renderCamList(); } };
+    box.appendChild(el);
+  });
+  const n = list.filter(c => c.pin).length;
+  $('#btnWatchAll').hidden = n < 2;
+  $('#btnWatchAll').textContent = `觀看全部（${n} 支）`;
+}
+$('#btnWatchAll').onclick = () => startViewing(savedCams());
+$('#btnView').onclick = () => {
+  const c = { code: $('#codeIn').value.trim().toLowerCase(), pin: $('#pinIn').value.trim() };
+  if(c.code.length !== 6){ alert('請輸入 6 碼代碼'); return; }
+  if(c.pin.length < 4){ alert('請輸入觀看密碼'); return; }
+  const remember = $('#rememberPin').checked;
+  if(remember){ upsertCam(c); renderCamList(); }
+  $('#codeIn').value = ''; $('#pinIn').value = '';
+  // 加入後跟其他記住的監視器一起看
+  const others = savedCams().filter(x => x.code !== c.code && x.pin);
+  startViewing([Object.assign({}, savedCams().find(x => x.code === c.code) || c, { remember }), ...others]);
+};
 $('#btnCam').onclick = startCamera;
-$('#btnView').onclick = () => startViewer($('#codeIn').value, $('#pinIn').value);
 $('#camPin').value = store('camPin') || '';
+$('#camName').value = store('camName') || '';
 $('#cloudUrl').value = store('cloudUrl') || '';
 $('#cloudKey').value = store('cloudKey') || '';
-$('#codeIn').addEventListener('input', () => { const p = store('pin-' + $('#codeIn').value.trim().toLowerCase()); if(p) $('#pinIn').value = p; });
 const m = location.hash.match(/watch=([a-z0-9]{6})/i);
-if(m){ $('#codeIn').value = m[1].toLowerCase(); $('#codeIn').dispatchEvent(new Event('input')); }
+if(m){
+  const known = savedCams().find(x => x.code === m[1].toLowerCase());
+  $('#codeIn').value = m[1].toLowerCase();
+  if(known && known.pin) $('#pinIn').value = known.pin;
+}
+renderCamList();
 renderLib('homeLib', homeSrc);
 </script>
+
 </body>
 </html>
