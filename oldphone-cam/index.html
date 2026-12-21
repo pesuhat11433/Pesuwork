@@ -2336,6 +2336,7 @@ var qrcode = function() {
   video.live{width:100%;border-radius:14px;background:#000;display:block;aspect-ratio:16/9;object-fit:cover}
   .connbadge{position:absolute;top:10px;right:10px;background:rgba(0,0,0,.6);color:#fff;font-size:12px;font-weight:600;padding:4px 10px;border-radius:20px}
   .connbadge.relay{color:#fbbf24}
+  video.mirror{transform:scaleX(-1)}
   .recbadge{position:absolute;top:10px;left:10px;background:rgba(0,0,0,.6);color:var(--warn);font-size:13px;font-weight:700;padding:4px 10px;border-radius:20px}
   .row{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
   .row>*{flex:1}
@@ -2440,6 +2441,9 @@ var qrcode = function() {
     <button id="btnCamRec">⏺ 錄影</button>
     <button id="btnCamSnap">📸 截圖</button>
   </div>
+  <div class="row">
+    <button id="btnFlip">📷 切換前後鏡頭</button>
+  </div>
   <div class="card" style="margin-top:14px">
     <h2>觀看代碼</h2>
     <div class="code" id="camCode">------</div>
@@ -2482,6 +2486,7 @@ var qrcode = function() {
   </div>
   <div class="row">
     <button id="btnUnmute">🔈 開聲音</button>
+    <button id="btnRemoteFlip">📷 切換鏡頭</button>
     <button id="btnRetry">🔄 重連</button>
   </div>
   <div class="card" style="margin-top:14px">
@@ -2694,18 +2699,48 @@ $('#btnTestCloud').onclick = async () => {
 /* ---------- 監視端 ---------- */
 let stream, camPeer, conns = [], wakeLock, code, camPin;
 let failCount = 0, lockUntil = 0, camActive = false, recovering = false;
+let facing = store('camFacing') || 'environment', flipping = false;
 async function requestWake(){ try{ if('wakeLock' in navigator) wakeLock = await navigator.wakeLock.request('screen'); }catch(e){} }
 
 // 開相機（第一次和自動恢復都用這個）
 async function openCamera(){
   stream && stream.getTracks().forEach(t => t.stop());
   stream = await navigator.mediaDevices.getUserMedia({
-    video:{ facingMode:'environment', width:{ideal:1280}, height:{ideal:720} },
+    video:{ facingMode: facing, width:{ideal:1280}, height:{ideal:720} },
     audio: $('#useMic').checked
   });
+  $('#camVideo').classList.toggle('mirror', facing === 'user');
   stream.getTracks().forEach(t => { t.onended = () => recoverCamera('相機中斷'); });
   const v = $('#camVideo'); v.srcObject = stream; try{ await v.play(); }catch(e){}
 }
+// 切換前後鏡頭：換掉正在傳送的畫面，不用重新連線
+async function flipCamera(){
+  if(!camActive || flipping || recovering) return;
+  flipping = true;
+  const old = facing;
+  facing = facing === 'environment' ? 'user' : 'environment';
+  camStatus('📷 切換鏡頭中…');
+  try{
+    camStopRec();
+    await openCamera();
+    store('camFacing', facing);
+    prev = null;
+    for(const c of conns){
+      const pc = c._call && c._call.peerConnection; if(!pc) continue;
+      for(const sender of pc.getSenders()){
+        const t = sender.track && stream.getTracks().find(x => x.kind === sender.track.kind);
+        if(t) await sender.replaceTrack(t);
+      }
+    }
+    conns.forEach(c => { try{ c.send({ type: 'facing', facing }); }catch(e){} });
+    updateViewers();
+  }catch(e){
+    facing = old;
+    camStatus('⚠️ 切換失敗：' + e.message);
+    try{ await openCamera(); }catch(_){}
+  }finally{ flipping = false; }
+}
+$('#btnFlip').onclick = flipCamera;
 function streamHealthy(){
   if(!stream) return false;
   const vt = stream.getVideoTracks()[0];
@@ -2741,7 +2776,7 @@ window.addEventListener('pageshow', e => { if(e.persisted && camActive) recoverC
 // 保險：每 5 秒檢查一次相機，並送心跳給觀看端（觀看端靠這個判斷監視器是否還活著）
 setInterval(() => {
   if(!camActive || document.visibilityState !== 'visible') return;
-  if(!recovering && !streamHealthy()) { recoverCamera('相機沒有畫面'); return; }
+  if(!recovering && !flipping && !streamHealthy()) { recoverCamera('相機沒有畫面'); return; }
   conns.forEach(c => { try{ c.send({ type: 'hb', t: Date.now() }); }catch(e){} });
 }, 5000);
 function camStatus(t){ $('#camStatus').textContent = t; }
@@ -2766,13 +2801,14 @@ function createCamPeer(){
     const kill = setTimeout(() => { if(!authed) conn.close(); }, 15000);
     conn.on('open', () => conn.send({ type: 'challenge', nonce }));
     conn.on('data', async d => {
+      if(d && d.type === 'flip' && authed){ flipCamera(); return; }
       if(!d || d.type !== 'auth' || authed) return;
       if(Date.now() < lockUntil){ conn.send({ type: 'denied', reason: 'locked' }); setTimeout(() => conn.close(), 500); return; }
       const expect = await pinProof(code, camPin, nonce);
       if(d.proof === expect){
         authed = true; clearTimeout(kill); failCount = 0;
         conns.push(conn); conn.send({ type: 'ok' }); conn.send({ type: 'hb', t: Date.now() });
-        peer.call(conn.peer, stream); updateViewers();
+        conn._call = peer.call(conn.peer, stream); updateViewers();
       }else{
         failCount++;
         if(failCount >= 5){ lockUntil = Date.now() + 10 * 60 * 1000; failCount = 0; }
@@ -2955,6 +2991,7 @@ function viewerConnect(){
       if(!d) return;
       if(d.type === 'challenge'){ conn.send({ type: 'auth', proof: await pinProof(viewCode, viewPin, d.nonce) }); }
       else if(d.type === 'hb'){ lastHb = Date.now(); }
+      else if(d.type === 'facing'){ viewStatus(d.facing === 'user' ? '📷 已切到前鏡頭' : '📷 已切到後鏡頭'); }
       else if(d.type === 'ok'){ lastHb = Date.now(); if(!offlineSince) viewStatus('已連線，等待畫面…'); }
       else if(d.type === 'denied'){
         viewDenied = true; clearTimeout(retryTimer);
@@ -3051,6 +3088,10 @@ $('#btnSnap').onclick = async () => {
   const t = Date.now();
   await saveMedia({ id: t + '-' + rid(), source: 'view', type: 'image', t, blob: b });
   renderLib('viewLib', 'view');
+};
+$('#btnRemoteFlip').onclick = () => {
+  if(viewConn && viewConn.open && viewOnline){ viewConn.send({ type: 'flip' }); viewStatus('📷 已請監視器切換鏡頭…'); }
+  else alert('還沒連上監視器');
 };
 $('#btnUnmute').onclick = () => {
   const v = $('#viewVideo'); v.muted = !v.muted;
