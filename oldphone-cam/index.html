@@ -2397,6 +2397,8 @@ var qrcode = function() {
           <button class="sm" id="btnGenKey">產生並複製金鑰</button>
           <button class="sm" id="btnTestCloud">測試連線</button>
         </div>
+        <label class="opt" style="margin-top:12px"><input type="checkbox" id="lineOn" checked> 用 LINE 通知我（有動靜、監視器離線／恢復）</label>
+        <button class="sm" id="btnTestLine">傳 LINE 測試訊息</button>
         <div class="status" id="cloudTest"></div>
       </div>
     </details>
@@ -2676,7 +2678,7 @@ async function processUploads(){
         uploading = false; return;
       }
     }
-    cloudStatus(pending.length ? '☁️ 已全部備份到雲端' : (cloudOn() ? '☁️ 雲端備份已開啟' : ''));
+    cloudStatus((pending.length ? '☁️ 已全部備份到雲端' : (cloudOn() ? '☁️ 雲端備份已開啟' : '')) + (lineOn() ? '・LINE 通知已開啟' : ''));
   }finally{ uploading = false; }
 }
 setInterval(processUploads, 60000);
@@ -2692,9 +2694,36 @@ $('#btnTestCloud').onclick = async () => {
   store('cloudUrl', $('#cloudUrl').value.trim() || null); store('cloudKey', $('#cloudKey').value.trim() || null);
   if(!cloudOn()){ $('#cloudTest').innerHTML = '<span class="bad">請先填好網址和金鑰</span>'; return; }
   $('#cloudTest').textContent = '測試中…';
-  try{ const j = await cloudPost({ action: 'ping' }); $('#cloudTest').innerHTML = `<span class="ok">✅ 連線成功，影片會存到雲端硬碟的「${j.folder}」，保留 ${j.keepDays} 天</span>`; }
+  try{ const j = await cloudPost({ action: 'ping' }); $('#cloudTest').innerHTML = `<span class="ok">✅ 連線成功，影片會存到雲端硬碟的「${j.folder}」，保留 ${j.keepDays} 天。LINE：${j.line ? '已設定' : '<span class=bad>尚未在 Apps Script 填 token</span>'}</span>`; }
   catch(e){ $('#cloudTest').innerHTML = '<span class="bad">❌ 連線失敗：' + e.message + '</span>'; }
 };
+
+/* ---------- LINE 通知（經由 Apps Script） ---------- */
+function lineOn(){ return cloudOn() && $('#lineOn').checked; }
+$('#lineOn').checked = store('lineOn') !== '0';
+$('#lineOn').onchange = () => { store('lineOn', $('#lineOn').checked ? '1' : '0'); if(camActive) sendHb(); };
+$('#btnTestLine').onclick = async () => {
+  store('cloudUrl', $('#cloudUrl').value.trim() || null); store('cloudKey', $('#cloudKey').value.trim() || null);
+  if(!cloudOn()){ $('#cloudTest').innerHTML = '<span class="bad">請先填好備份網址和金鑰</span>'; return; }
+  $('#cloudTest').textContent = '傳送中…';
+  try{ await cloudPost({ action: 'testLine' }); $('#cloudTest').innerHTML = '<span class="ok">✅ 已送出，看看 LINE 有沒有收到（沒收到就是 Apps Script 的 token 或 user ID 沒填對）</span>'; }
+  catch(e){ $('#cloudTest').innerHTML = '<span class="bad">❌ ' + e.message + '</span>'; }
+};
+function watchUrl(){ return location.href.split('#')[0] + '#watch=' + code; }
+// 心跳：讓 Google 那邊知道監視器還活著；太久沒收到就發 LINE 說離線
+function sendHb(){
+  if(!camActive || !cloudOn()) return;
+  if(!lineOn()){ cloudPost({ action: 'stop' }).catch(() => {}); return; }
+  cloudPost({ action: 'hb', watchUrl: watchUrl() }).catch(() => {});
+}
+setInterval(() => { if(document.visibilityState === 'visible') sendHb(); }, 2 * 60 * 1000);
+let lastLineMotion = 0;
+function lineMotion(t){
+  if(!lineOn() || Date.now() - lastLineMotion < 60000) return; // 伺服器端另有 10 分鐘冷卻
+  lastLineMotion = Date.now();
+  const img = snapshotDataURL($('#camVideo'), 640).split(',')[1];
+  cloudPost({ action: 'motion', t, img }).catch(() => { lastLineMotion = 0; });
+}
 
 /* ---------- 監視端 ---------- */
 let stream, camPeer, conns = [], wakeLock, code, camPin;
@@ -2760,6 +2789,7 @@ async function recoverCamera(reason){
     createCamPeer();
     requestWake();
     processUploads();
+    sendHb();
   }catch(e){
     camStatus('⚠️ 無法自動恢復相機：' + e.message + '，請按「結束」再重新開始');
   }finally{ recovering = false; }
@@ -2846,15 +2876,16 @@ async function startCamera(){
   requestWake();
   startMotion();
   renderLib('camLib', 'cam');
-  cloudStatus(cloudOn() ? '☁️ 雲端備份已開啟' : '');
+  cloudStatus(cloudOn() ? '☁️ 雲端備份已開啟' + (lineOn() ? '・LINE 通知已開啟' : '') : '');
   processUploads();
+  sendHb();
 }
 $('#btnNewCode').onclick = () => {
   if(!confirm('換新代碼後，舊的連結和 QR code 都會失效，正在看的人也會斷線。確定？')) return;
   conns.forEach(c => { try{ c.close(); }catch(e){} }); conns = [];
   camPeer && camPeer.destroy();
   code = rid(); store('camCode', code);
-  showCode(); createCamPeer();
+  showCode(); createCamPeer(); sendHb();
 };
 
 // 監視端錄影：手動 or 動靜自動
@@ -2922,12 +2953,14 @@ function onMotion(){
     lastAlert = Date.now();
     const img = snapshotDataURL($('#camVideo'));
     conns.forEach(c => { try{ c.send({ type:'motion', t:lastAlert, img }); }catch(e){} });
+    lineMotion(lastAlert);
   }
 }
 
 $('#btnDim').onclick = () => { $('#dim').hidden = false; };
 $('#dim').onclick = () => { $('#dim').hidden = true; };
 $('#btnStopCam').onclick = () => {
+  if(cloudOn()) cloudPost({ action: 'stop' }).catch(() => {});
   camActive = false;
   camStopRec();
   clearInterval(motionTimer);
