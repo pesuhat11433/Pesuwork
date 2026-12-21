@@ -2364,7 +2364,9 @@ var qrcode = function() {
   .tip{background:#1d2433;border:1px solid #2c3a55;color:#c7d6f2;border-radius:12px;padding:12px;font-size:13px;line-height:1.6;margin-bottom:14px}
   .ok{color:var(--accent)} .bad{color:var(--warn)}
   details summary{cursor:pointer;color:var(--sub);font-size:14px}
-  #dim{position:fixed;inset:0;background:#000;z-index:10;display:flex;align-items:flex-end;justify-content:center;padding:30px;color:#333;font-size:13px}
+  #dim{position:fixed;inset:0;background:#000;z-index:10;display:flex;align-items:flex-end;justify-content:center;padding:30px;color:#2a2a2a;font-size:13px;cursor:none}
+  #dim span{transition:opacity 1s}
+  #dim.quiet span{opacity:0}
   #player{position:fixed;inset:0;background:rgba(0,0,0,.92);z-index:20;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:16px;gap:12px}
   #player video,#player img{max-width:100%;max-height:75vh;border-radius:10px;background:#000}
   #player .pinfo{color:var(--sub);font-size:13px}
@@ -2503,7 +2505,7 @@ var qrcode = function() {
   <button class="full" id="btnBack">回首頁</button>
 </section>
 
-<div id="dim" hidden>點一下恢復畫面 · 監視持續中</div>
+<div id="dim" hidden><span>點一下恢復畫面 · 監視持續中</span></div>
 
 <div id="player" hidden>
   <div id="playerBody"></div>
@@ -2957,8 +2959,13 @@ function onMotion(){
   }
 }
 
-$('#btnDim').onclick = () => { $('#dim').hidden = false; };
-$('#dim').onclick = () => { $('#dim').hidden = true; };
+// 黑屏：全黑畫面，3 秒後連提示字都隱藏（OLED 螢幕的 iPhone 黑色像素是完全不發光的）
+let dimTimer;
+$('#btnDim').onclick = () => {
+  $('#dim').hidden = false; $('#dim').classList.remove('quiet');
+  clearTimeout(dimTimer); dimTimer = setTimeout(() => $('#dim').classList.add('quiet'), 3000);
+};
+$('#dim').onclick = () => { $('#dim').hidden = true; clearTimeout(dimTimer); };
 $('#btnStopCam').onclick = () => {
   if(cloudOn()) cloudPost({ action: 'stop' }).catch(() => {});
   camActive = false;
