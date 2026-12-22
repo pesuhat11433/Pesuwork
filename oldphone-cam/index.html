@@ -2348,6 +2348,23 @@ var qrcode = function() {
   .dot.on{background:var(--accent)} .dot.bad{background:var(--warn)}
   .tile.ping{animation:ping 1s 3}
   @keyframes ping{50%{border-color:var(--warn)}}
+  .rangerow{display:flex;align-items:center;gap:6px;margin:6px 0}
+  .rangerow input[type=time]{background:#0f1115;color:var(--txt);border:1px solid var(--line);border-radius:8px;padding:6px;font-size:15px}
+  .days{display:flex;gap:4px;margin:8px 0 0;flex-wrap:wrap}
+  .days button{padding:6px 9px;font-size:13px;border-radius:8px}
+  .days button.on{background:var(--accent);color:#06200f}
+  .timeline{position:relative;margin:8px 0 4px}
+  .tl-track{position:relative;height:34px;background:#0f1115;border:1px solid var(--line);border-radius:8px;overflow:hidden;cursor:pointer}
+  .tl-track i{position:absolute;top:0;bottom:0;background:#2f6f47}
+  .tl-track i.m{background:var(--warn)}
+  .tl-labels{position:relative;height:16px;font-size:10px;color:var(--sub)}
+  .tl-labels span{position:absolute;transform:translateX(-50%)}
+  .hourgrp{margin-top:10px}
+  .hourgrp h3{font-size:13px;color:var(--sub);margin:0 0 6px;font-weight:600}
+  .chips{display:flex;flex-wrap:wrap;gap:6px}
+  .chips button{padding:6px 8px;font-size:12px;border-radius:8px}
+  .chips button.m{background:#5a1d1d;color:#ffd1d1}
+  .chips button.playing{outline:2px solid var(--accent)}
   .camrow{display:flex;align-items:center;gap:8px;padding:10px 0;border-bottom:1px solid var(--line)}
   .camrow>div{flex:1;font-size:15px} .camrow small{color:var(--sub);font-size:12px}
   #camList:not(:empty){margin-bottom:12px}
@@ -2482,6 +2499,22 @@ var qrcode = function() {
     </label>
     <div class="meter"><i id="meter"></i></div>
   </div>
+  <div class="card">
+    <h2>24 小時連續錄影</h2>
+    <label class="opt"><input type="checkbox" id="contOn" checked> 連續錄影，保留最近 24 小時（每 2 分鐘一段，舊的自動刪除）</label>
+    <div id="schedBox" style="margin:6px 0 4px 26px">
+      <label class="opt"><input type="radio" name="contMode" value="all" checked> 全天錄</label>
+      <label class="opt"><input type="radio" name="contMode" value="sched"> 只在指定時段錄</label>
+      <div id="schedEdit" hidden>
+        <div id="schedRanges"></div>
+        <button class="sm" id="btnAddRange">＋ 新增時段</button>
+        <div class="days" id="schedDays"></div>
+        <p style="font-size:12px;color:var(--sub);margin:6px 0 0">結束比開始早代表跨夜，例如 22:00–07:00。有動靜的片段不受時段限制，照常錄影和通知。</p>
+      </div>
+    </div>
+    <label class="opt"><input type="checkbox" id="contCloud" checked> 連續錄影也上傳到 Google 雲端硬碟（雲端同樣只留 24 小時）</label>
+    <div class="status" id="segInfo">—</div>
+  </div>
   <div class="row">
     <button id="btnDim">🌙 黑屏省電</button>
     <button id="btnStopCam">結束</button>
@@ -2513,7 +2546,18 @@ var qrcode = function() {
     <button id="btnRemoteFlip">📷 切換鏡頭</button>
     <button id="btnRetry">🔄 重連</button>
   </div>
-  <div class="card" style="margin-top:14px">
+  <div class="card" style="margin-top:14px" id="pbCard">
+    <h2>⏪ 回放（最近 24 小時）</h2>
+    <p id="pbHint">從大畫面這支監視器讀取它存的錄影。</p>
+    <div class="row" style="margin-top:0">
+      <button class="sm" id="btnPbLoad">載入錄影時間軸</button>
+      <label class="opt" style="flex:1.3"><input type="checkbox" id="pbMotionOnly"> 只看有動靜的</label>
+    </div>
+    <div class="status" id="pbStatus"></div>
+    <div class="timeline" id="pbBar" hidden><div class="tl-track"></div><div class="tl-labels"></div></div>
+    <div id="pbList"></div>
+  </div>
+  <div class="card">
     <h2>動靜通知</h2>
     <p id="noEvents">還沒有偵測到動靜。</p>
     <div class="grid" id="viewEvents"></div>
@@ -2530,6 +2574,10 @@ var qrcode = function() {
 <div id="player" hidden>
   <div id="playerBody"></div>
   <div class="pinfo" id="playerInfo"></div>
+  <div class="row" id="pbNav" style="width:100%;max-width:400px" hidden>
+    <button id="pbPrev">⏮ 上一段</button>
+    <button id="pbNext">下一段 ⏭</button>
+  </div>
   <div class="row" style="width:100%;max-width:400px">
     <a class="btn" id="playerDl">下載</a>
     <button id="playerClose">關閉</button>
@@ -2558,8 +2606,12 @@ function db(){
   if(dbp) return dbp;
   dbp = new Promise(res => {
     try{
-      const r = indexedDB.open('oldphonecam', 1);
-      r.onupgradeneeded = () => r.result.createObjectStore('media', { keyPath: 'id' });
+      const r = indexedDB.open('oldphonecam', 2);
+      r.onupgradeneeded = () => {
+        const d = r.result;
+        if(!d.objectStoreNames.contains('media')) d.createObjectStore('media', { keyPath: 'id' });
+        if(!d.objectStoreNames.contains('segs')) d.createObjectStore('segs', { keyPath: 'id' });
+      };
       r.onsuccess = () => res(r.result);
       r.onerror = () => res(null);
     }catch(e){ res(null); }
@@ -2624,7 +2676,10 @@ function openPlayer(it, u){
   $('#playerDl').href = u; $('#playerDl').download = fileName(it);
   $('#player').hidden = false;
 }
-$('#playerClose').onclick = () => { $('#playerBody').innerHTML = ''; $('#player').hidden = true; };
+$('#playerClose').onclick = () => {
+  $('#playerBody').innerHTML = ''; $('#player').hidden = true; $('#pbNav').hidden = true;
+  if(typeof pb !== 'undefined' && pb.recv && pb.cam && pb.cam.conn && pb.cam.conn.open){ try{ pb.cam.conn.send({ type: 'cancelSeg' }); }catch(e){} pb.recv = null; }
+};
 
 /* ---------- 錄影與截圖共用 ---------- */
 function pickMime(){
@@ -2702,6 +2757,23 @@ async function processUploads(){
         uploading = false; return;
       }
     }
+    // 動靜片段傳完，再傳連續錄影（舊的先傳）
+    if(typeof contCloudOn === 'function' && contCloudOn()){
+      const cutoff = Date.now() - KEEP_MS;
+      const segs = (await listSegs()).filter(x => !x.uploaded && x.t1 >= cutoff);
+      for(const sg of segs){
+        cloudStatus(`☁️ 上傳連續錄影中…（剩 ${segs.length - segs.indexOf(sg)} 段）`);
+        try{
+          const data = await blobToBase64(sg.blob);
+          await cloudPost({ action: 'uploadSeg', t0: sg.t0, motion: sg.motion, name: segName(sg), mime: sg.blob.type || 'video/mp4', data });
+          sg.uploaded = true; await putSeg(sg);
+        }catch(e){
+          cloudStatus('☁️ 連續錄影上傳失敗，1 分鐘後重試：' + e.message);
+          uploading = false; return;
+        }
+      }
+      updateSegInfo();
+    }
     cloudStatus((pending.length ? '☁️ 已全部備份到雲端' : (cloudOn() ? '☁️ 雲端備份已開啟' : '')) + (lineOn() ? '・LINE 通知已開啟' : ''));
   }finally{ uploading = false; }
 }
@@ -2774,8 +2846,9 @@ async function flipCamera(){
   facing = facing === 'environment' ? 'user' : 'environment';
   camStatus('📷 切換鏡頭中…');
   try{
-    camStopRec();
+    camStopRec(); stopCont();
     await openCamera();
+    startCont();
     store('camFacing', facing);
     prev = null;
     for(const c of conns){
@@ -2805,10 +2878,11 @@ async function recoverCamera(reason){
   recovering = true;
   camStatus('🔄 ' + reason + '，自動恢復中…');
   try{
-    camStopRec();
+    camStopRec(); stopCont();
     conns.forEach(c => { try{ c.close(); }catch(e){} }); conns = [];
     try{ camPeer && camPeer.destroy(); }catch(e){}
     await openCamera();
+    startCont();
     prev = null;
     createCamPeer();
     requestWake();
@@ -2856,6 +2930,9 @@ function createCamPeer(){
     conn.on('open', () => conn.send({ type: 'challenge', nonce }));
     conn.on('data', async d => {
       if(d && d.type === 'flip' && authed){ flipCamera(); return; }
+      if(d && d.type === 'segList' && authed){ conn.send({ type: 'segList', segs: await segListFor(), now: Date.now() }); return; }
+      if(d && d.type === 'getSeg' && authed){ sendSeg(conn, d.id); return; }
+      if(d && d.type === 'cancelSeg' && authed){ conn._sending = null; return; }
       if(!d || d.type !== 'auth' || authed) return;
       if(Date.now() < lockUntil){ conn.send({ type: 'denied', reason: 'locked' }); setTimeout(() => conn.close(), 500); return; }
       const expect = await pinProof(code, camPin, nonce);
@@ -2901,6 +2978,7 @@ async function startCamera(){
   createCamPeer();
   requestWake();
   startMotion();
+  startCont(); pruneSegs().then(updateSegInfo);
   renderLib('camLib', 'cam');
   cloudStatus(cloudOn() ? '☁️ 雲端備份已開啟' + (lineOn() ? '・LINE 通知已開啟' : '') : '');
   processUploads();
@@ -2915,15 +2993,182 @@ $('#btnNewCode').onclick = () => {
   showCode(); createCamPeer(); sendHb();
 };
 
+/* ---------- 24 小時連續錄影（每 2 分鐘一段，存在這支手機，可同步上傳雲端） ---------- */
+const SEG_MS = 2 * 60 * 1000, KEEP_MS = 24 * 3600 * 1000;
+let contRec = null, contTimer = null, motionFallback = false;
+function contOn(){ return $('#contOn').checked; }
+function contCloudOn(){ return cloudOn() && $('#contCloud').checked; }
+function segTx(mode, fn){
+  return db().then(d => d ? new Promise(res => {
+    let out; const tx = d.transaction('segs', mode); const r = fn(tx.objectStore('segs'));
+    if(r) r.onsuccess = () => { out = r.result; };
+    tx.oncomplete = () => res(out); tx.onerror = () => res(null); tx.onabort = () => res(null);
+  }) : null);
+}
+const putSeg = s => segTx('readwrite', st => st.put(s));
+const getSegRec = id => segTx('readonly', st => st.get(id));
+const delSeg = id => segTx('readwrite', st => st.delete(id));
+async function listSegs(){ return ((await segTx('readonly', st => st.getAll())) || []).sort((a,b) => a.t0 - b.t0); }
+function segName(s){
+  const d = new Date(s.t0), p = n => String(n).padStart(2,'0');
+  return `${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}${s.motion ? '-motion' : ''}.${(s.blob.type||'').includes('mp4') ? 'mp4' : 'webm'}`;
+}
+function startCont(){
+  stopCont();
+  if(!shouldRecordCont() || !stream) return;
+  let rec = null;
+  try{
+    rec = startRecording(stream, 500000, (blob, dur, t0) => saveSeg(blob, dur, t0, rec && rec.motion));
+  }catch(e){ rec = null; }
+  if(!rec){ $('#segInfo').textContent = '⚠️ 這支手機無法連續錄影'; return; }
+  rec.motion = false;
+  contRec = rec;
+  contTimer = setTimeout(startCont, SEG_MS); // 時間到就結束這段、開新的一段
+}
+function stopCont(){
+  clearTimeout(contTimer);
+  if(contRec && contRec.state !== 'inactive') try{ contRec.stop(); }catch(e){}
+  contRec = null;
+}
+async function saveSeg(blob, dur, t0, motion){
+  if(!blob || blob.size < 2000) return;
+  await putSeg({ id: t0 + '-' + rid(), cam: code, t0, t1: t0 + dur, blob, motion: !!motion, uploaded: false });
+  // 如果這支手機沒辦法同時開兩個錄影（動靜錄影開不起來），就把有動靜的這段當成動靜片段備份
+  if(motion && motionFallback){
+    await saveMedia({ id: t0 + '-m-' + rid(), source: 'cam', type: 'video', auto: true, t: t0, dur, blob, uploaded: false, camName: camName() });
+    renderLib('camLib', 'cam');
+  }
+  await pruneSegs();
+  updateSegInfo();
+  processUploads();
+}
+async function pruneSegs(){
+  const segs = await listSegs(), cutoff = Date.now() - KEEP_MS;
+  for(const s of segs) if(s.t1 < cutoff) await delSeg(s.id);
+  // 手機空間不夠時（剩不到 500MB），先刪最舊的
+  try{
+    const est = await navigator.storage.estimate();
+    if(est.quota && est.quota - est.usage < 500 * 1024 * 1024){
+      const left = (await listSegs()).filter(s => s.t1 >= cutoff);
+      for(const s of left.slice(0, 15)) await delSeg(s.id);
+    }
+  }catch(e){}
+}
+async function updateSegInfo(){
+  const segs = await listSegs();
+  const bytes = segs.reduce((a, s) => a + (s.blob ? s.blob.size : 0), 0);
+  const hrs = segs.length ? (Date.now() - segs[0].t0) / 3600000 : 0;
+  let free = '';
+  try{ const est = await navigator.storage.estimate(); if(est.quota) free = `，瀏覽器可用空間還有約 ${((est.quota - est.usage) / 1e9).toFixed(1)}GB`; }catch(e){}
+  const waiting = segs.filter(s => !s.uploaded).length;
+  $('#segInfo').textContent = segs.length
+    ? `已保留 ${hrs.toFixed(1)} 小時（${segs.length} 段，${(bytes / 1e9).toFixed(2)}GB）${free}` + (contCloudOn() ? `；${waiting ? '等待上傳 ' + waiting + ' 段' : '已全部上傳雲端'}` : '')
+    : (contOn() ? (contRec ? '錄影中，第一段 2 分鐘後存好' : '等待錄影時段') : '連續錄影已關閉') + free;
+  if(contOn()) $('#segInfo').textContent += schedText();
+}
+setInterval(() => { if(camActive) updateSegInfo(); }, 60000);
+// 時段設定：全天 or 指定時段（可多段、可跨夜、選星期）
+function loadSched(){ try{ return Object.assign({ mode: 'all', ranges: [{ s: '09:00', e: '18:00' }], days: [1,2,3,4,5,6,0] }, JSON.parse(store('contSched') || '{}')); }catch(e){ return { mode: 'all', ranges: [{ s: '09:00', e: '18:00' }], days: [1,2,3,4,5,6,0] }; } }
+let sched = loadSched();
+function saveSched(){ store('contSched', JSON.stringify(sched)); checkSchedule(); updateSegInfo(); }
+function toMin(hhmm){ const [h, m] = String(hhmm || '0:0').split(':').map(Number); return h * 60 + (m || 0); }
+function inSchedule(d = new Date()){
+  if(sched.mode !== 'sched') return true;
+  const mins = d.getHours() * 60 + d.getMinutes(), day = d.getDay(), yday = (day + 6) % 7;
+  return sched.ranges.some(r => {
+    const a = toMin(r.s), b = toMin(r.e);
+    if(a === b) return sched.days.includes(day);              // 同一時間 = 整天
+    if(a < b) return sched.days.includes(day) && mins >= a && mins < b;
+    // 跨夜：前半段算今天，凌晨那段算前一天的時段
+    return (sched.days.includes(day) && mins >= a) || (sched.days.includes(yday) && mins < b);
+  });
+}
+function shouldRecordCont(){ return camActive && contOn() && inSchedule(); }
+function checkSchedule(){
+  if(!camActive) return;
+  if(shouldRecordCont()){ if(!contRec) startCont(); }
+  else if(contRec) stopCont();
+}
+setInterval(checkSchedule, 20000);
+function renderSched(){
+  document.querySelectorAll('input[name=contMode]').forEach(r => r.checked = r.value === sched.mode);
+  $('#schedEdit').hidden = sched.mode !== 'sched';
+  const box = $('#schedRanges'); box.innerHTML = '';
+  sched.ranges.forEach((r, i) => {
+    const el = document.createElement('div'); el.className = 'rangerow';
+    el.innerHTML = `<input type="time" value="${r.s}"> – <input type="time" value="${r.e}"><button class="sm">刪除</button>`;
+    const [a, b] = el.querySelectorAll('input');
+    a.onchange = () => { r.s = a.value || '00:00'; saveSched(); };
+    b.onchange = () => { r.e = b.value || '00:00'; saveSched(); };
+    el.querySelector('button').onclick = () => { if(sched.ranges.length > 1){ sched.ranges.splice(i, 1); saveSched(); renderSched(); } };
+    box.appendChild(el);
+  });
+  const names = ['日','一','二','三','四','五','六'], order = [1,2,3,4,5,6,0];
+  $('#schedDays').innerHTML = '';
+  order.forEach(d => {
+    const b = document.createElement('button'); b.textContent = names[d]; b.className = sched.days.includes(d) ? 'on' : '';
+    b.onclick = () => { sched.days = sched.days.includes(d) ? sched.days.filter(x => x !== d) : [...sched.days, d]; saveSched(); renderSched(); };
+    $('#schedDays').appendChild(b);
+  });
+}
+document.querySelectorAll('input[name=contMode]').forEach(r => r.onchange = () => { sched.mode = r.value; saveSched(); renderSched(); });
+$('#btnAddRange').onclick = () => { if(sched.ranges.length < 4){ sched.ranges.push({ s: '22:00', e: '07:00' }); saveSched(); renderSched(); } };
+renderSched();
+function schedText(){
+  if(sched.mode !== 'sched') return '';
+  const names = ['日','一','二','三','四','五','六'];
+  const days = sched.days.length === 7 ? '每天' : '週' + [1,2,3,4,5,6,0].filter(d => sched.days.includes(d)).map(d => names[d]).join('');
+  return `（${days} ${sched.ranges.map(r => r.s + '–' + r.e).join('、')}${inSchedule() ? '，現在在時段內' : '，現在不在時段內，暫停中'}）`;
+}
+
+// 把一段錄影傳給觀看端回放（切成小塊送，避免塞爆連線）
+async function sendSeg(conn, id){
+  conn._sending = id;
+  const s = await getSegRec(id);
+  if(!s){ conn.send({ type: 'segErr', id, msg: '這段已經被刪除' }); return; }
+  const buf = await s.blob.arrayBuffer(), CH = 64 * 1024, n = Math.ceil(buf.byteLength / CH);
+  conn.send({ type: 'segStart', id, n, size: buf.byteLength, mime: s.blob.type || 'video/mp4', t0: s.t0, t1: s.t1, motion: s.motion });
+  for(let i = 0; i < n; i++){
+    if(!conn.open || conn._sending !== id) return;
+    while(conn.dataChannel && conn.dataChannel.bufferedAmount > 2 * 1024 * 1024){
+      await new Promise(r => setTimeout(r, 40));
+      if(!conn.open || conn._sending !== id) return;
+    }
+    conn.send({ type: 'segChunk', id, i, data: buf.slice(i * CH, (i + 1) * CH) });
+  }
+}
+async function segListFor(){
+  const cutoff = Date.now() - KEEP_MS;
+  const segs = (await listSegs()).filter(s => s.t1 >= cutoff);
+  if(contRec) segs.push({ id: 'live', t0: contRec.t0, t1: Date.now(), motion: !!contRec.motion, live: true });
+  return segs.map(s => ({ id: s.id, t0: s.t0, t1: s.t1, motion: !!s.motion, live: !!s.live }));
+}
+setTimeout(() => { $('#schedBox').hidden = !contOn(); });
+['contOn','contCloud'].forEach(id => {
+  $('#' + id).checked = store(id) !== '0';
+  $('#' + id).onchange = () => {
+    store(id, $('#' + id).checked ? '1' : '0');
+    if(id === 'contOn' && camActive){ checkSchedule(); }
+    $('#schedBox').hidden = !contOn();
+    updateSegInfo(); processUploads();
+  };
+});
+
 // 監視端錄影：手動 or 動靜自動
 let camRec = null, camRecTimer = null, camRecManual = false;
 function camStartRec(manual){
   camRecManual = manual;
-  camRec = startRecording(stream, 1000000, async (blob, dur, t0) => {
-    await saveMedia({ id: t0 + '-' + rid(), source: 'cam', type: 'video', auto: !manual, t: t0, dur, blob, uploaded: false, camName: camName() });
-    renderLib('camLib', 'cam');
-    processUploads();
-  });
+  try{
+    camRec = startRecording(stream, 1000000, async (blob, dur, t0) => {
+      await saveMedia({ id: t0 + '-' + rid(), source: 'cam', type: 'video', auto: !manual, t: t0, dur, blob, uploaded: false, camName: camName() });
+      renderLib('camLib', 'cam');
+      processUploads();
+    });
+    if(camRec) camRec.onerror = () => { if(contRec) motionFallback = true; };
+  }catch(e){
+    camRec = null;
+    if(contRec){ motionFallback = true; if(!manual) return; } // 無法同時錄兩個：改用連續錄影裡有動靜的那段
+  }
   if(!camRec){ camRecManual = false; return; }
   badgeTick($('#camRecBadge'), camRec);
   $('#btnCamRec').textContent = '⏹ 停止錄影'; $('#btnCamRec').classList.add('rec');
@@ -2968,7 +3213,8 @@ function startMotion(){
   }, 250);
 }
 function onMotion(){
-  if($('#motionRec').checked && !camRecManual){
+  if(contRec) contRec.motion = true;
+  if($('#motionRec').checked && !camRecManual && !motionFallback){
     if(!camRec) camStartRec(false);
     if(camRec && !camRecManual){
       clearTimeout(camRecTimer);
@@ -2994,7 +3240,7 @@ $('#dim').onclick = () => { $('#dim').hidden = true; clearTimeout(dimTimer); };
 $('#btnStopCam').onclick = () => {
   if(cloudOn()) cloudPost({ action: 'stop' }).catch(() => {});
   camActive = false;
-  camStopRec();
+  camStopRec(); stopCont();
   clearInterval(motionTimer);
   stream && stream.getTracks().forEach(t => t.stop()); stream = null;
   camPeer && camPeer.destroy(); conns = [];
@@ -3064,6 +3310,8 @@ class CamView {
           if(d.name && d.name !== this.name){ this.name = d.name; if(this.remember) upsertCam({ code: this.code, name: d.name }); this.renderTile(); }
           if(!this.offlineSince) this.setStatus('已連線，等待畫面…');
         }
+        else if(d.type === 'segList'){ pbOnList(this, d); }
+        else if(d.type === 'segStart' || d.type === 'segChunk' || d.type === 'segErr'){ pbOnData(this, d); }
         else if(d.type === 'facing'){ this.setStatus(d.facing === 'user' ? '📷 已切到前鏡頭' : '📷 已切到後鏡頭'); }
         else if(d.type === 'denied'){
           this.denied = true; clearTimeout(this.retryTimer);
@@ -3122,10 +3370,122 @@ class CamView {
   destroy(){ clearTimeout(this.retryTimer); try{ this.peer && this.peer.destroy(); }catch(e){} this.tile.remove(); }
 }
 
+
+/* ---------- 回放：向監視器要錄影片段 ---------- */
+const pb = { cam: null, segs: [], idx: -1, recv: null, url: null };
+function pbStatus(t){ $('#pbStatus').textContent = t || ''; }
+function pbVisible(){ return pb.segs.filter(x => !$('#pbMotionOnly').checked || x.motion); }
+$('#btnPbLoad').onclick = () => {
+  if(!focused || !focused.conn || !focused.conn.open || !focused.online){ alert('還沒連上監視器'); return; }
+  pb.cam = focused; pbStatus('讀取中…');
+  focused.conn.send({ type: 'segList' });
+};
+$('#pbMotionOnly').onchange = () => renderPb();
+function pbOnList(cam, d){
+  if(cam !== focused) return;
+  pb.cam = cam;
+  pb.segs = (d.segs || []).filter(x => !x.live);
+  const live = (d.segs || []).find(x => x.live);
+  // 用監視器的時間校正兩支手機的時差
+  const skew = Date.now() - (d.now || Date.now());
+  pb.segs.forEach(x => { x.t0 += skew; x.t1 += skew; });
+  pbStatus(pb.segs.length ? `共 ${pb.segs.length} 段，最早 ${timeStr(pb.segs[0].t0)}${live ? '（最新一段錄影中）' : ''}` : (live ? '第一段還在錄，2 分鐘後再載入' : '這支監視器沒有連續錄影（可能沒開，或不在錄影時段）'));
+  renderPb();
+}
+function renderPb(){
+  const bar = $('#pbBar'), list = $('#pbList');
+  list.innerHTML = '';
+  if(!pb.segs.length){ bar.hidden = true; return; }
+  bar.hidden = false;
+  const end = Date.now(), start = end - 24 * 3600000, span = end - start;
+  const track = bar.querySelector('.tl-track'), labels = bar.querySelector('.tl-labels');
+  track.innerHTML = ''; labels.innerHTML = '';
+  pb.segs.forEach(x => {
+    const i = document.createElement('i'); if(x.motion) i.className = 'm';
+    i.style.left = Math.max(0, (x.t0 - start) / span * 100) + '%';
+    i.style.width = Math.max(0.15, (x.t1 - x.t0) / span * 100) + '%';
+    track.appendChild(i);
+  });
+  for(let k = 0; k <= 4; k++){
+    const t = start + span * k / 4, sp = document.createElement('span');
+    sp.style.left = (k * 25) + '%'; if(k === 0) sp.style.transform = 'none'; if(k === 4){ sp.style.transform = 'translateX(-100%)'; }
+    sp.textContent = new Date(t).toLocaleTimeString('zh-TW', { hour: '2-digit', minute: '2-digit', hour12: false });
+    labels.appendChild(sp);
+  }
+  track.onclick = e => {
+    const r = track.getBoundingClientRect(), t = start + (e.clientX - r.left) / r.width * span;
+    let best = -1, bd = Infinity;
+    pb.segs.forEach((x, i) => { const dd = t < x.t0 ? x.t0 - t : t > x.t1 ? t - x.t1 : 0; if(dd < bd){ bd = dd; best = i; } });
+    if(best >= 0) pbPlay(best);
+  };
+  // 依小時分組（新的在上面）
+  const vis = pbVisible(), groups = {};
+  vis.forEach(x => { const d = new Date(x.t0); const k = `${d.getMonth()+1}/${d.getDate()} ${String(d.getHours()).padStart(2,'0')}:00`; (groups[k] = groups[k] || []).push(x); });
+  Object.keys(groups).reverse().forEach(k => {
+    const g = document.createElement('div'); g.className = 'hourgrp';
+    g.innerHTML = `<h3>${k}</h3><div class="chips"></div>`;
+    groups[k].forEach(x => {
+      const b = document.createElement('button');
+      b.textContent = new Date(x.t0).toLocaleTimeString('zh-TW', { hour: '2-digit', minute: '2-digit', hour12: false }) + (x.motion ? ' ⚠️' : '');
+      if(x.motion) b.classList.add('m');
+      if(pb.segs[pb.idx] === x) b.classList.add('playing');
+      b.onclick = () => pbPlay(pb.segs.indexOf(x));
+      g.querySelector('.chips').appendChild(b);
+    });
+    list.appendChild(g);
+  });
+  if(!vis.length) list.innerHTML = '<div class="empty">沒有符合的片段。</div>';
+}
+function pbPlay(i){
+  if(i < 0 || i >= pb.segs.length || !pb.cam || !pb.cam.conn || !pb.cam.conn.open){ return; }
+  pb.idx = i;
+  const x = pb.segs[i];
+  pb.recv = { id: x.id, chunks: [], got: 0, n: 0, mime: 'video/mp4' };
+  if(pb.url){ URL.revokeObjectURL(pb.url); pb.url = null; }
+  $('#playerBody').innerHTML = '<div class="empty" style="padding:40px 0">下載中 0%…</div>';
+  $('#playerInfo').textContent = `${pb.cam.name} · ${timeStr(x.t0)}–${new Date(x.t1).toLocaleTimeString('zh-TW', { hour12: false })}${x.motion ? ' · 有動靜' : ''}`;
+  $('#pbNav').hidden = false; $('#player').hidden = false;
+  $('#playerDl').removeAttribute('href');
+  pb.cam.conn.send({ type: 'getSeg', id: x.id });
+  renderPb();
+}
+function pbStep(dir){
+  const vis = pbVisible(), cur = pb.segs[pb.idx], k = vis.indexOf(cur) + dir;
+  if(k >= 0 && k < vis.length) pbPlay(pb.segs.indexOf(vis[k]));
+}
+$('#pbPrev').onclick = () => pbStep(-1);
+$('#pbNext').onclick = () => pbStep(1);
+function pbOnData(cam, d){
+  const r = pb.recv; if(!r || cam !== pb.cam || d.id !== r.id) return;
+  if(d.type === 'segErr'){ $('#playerBody').innerHTML = `<div class="empty" style="padding:40px 0">${d.msg}</div>`; return; }
+  if(d.type === 'segStart'){ r.n = d.n; r.mime = d.mime; r.chunks = new Array(d.n); return; }
+  if(d.type === 'segChunk'){
+    if(!r.chunks[d.i]){ r.chunks[d.i] = d.data; r.got++; }
+    const pct = r.n ? Math.floor(r.got / r.n * 100) : 0;
+    const el = $('#playerBody .empty'); if(el) el.textContent = `下載中 ${pct}%…`;
+    if(r.n && r.got === r.n){
+      const blob = new Blob(r.chunks, { type: r.mime });
+      pb.url = URL.createObjectURL(blob);
+      const x = pb.segs[pb.idx];
+      $('#playerBody').innerHTML = `<video src="${pb.url}" controls autoplay playsinline></video>`;
+      const v = $('#playerBody video');
+      v.onended = () => pbStep(1); // 播完自動接下一段
+      $('#playerDl').href = pb.url;
+      $('#playerDl').download = fileName({ t: x.t0, type: 'video', blob, camName: pb.cam.name });
+      pb.recv = null;
+    }
+  }
+}
+function pbReset(){
+  if(pb.cam && pb.cam.conn && pb.cam.conn.open && pb.recv) try{ pb.cam.conn.send({ type: 'cancelSeg' }); }catch(e){}
+  pb.cam = null; pb.segs = []; pb.idx = -1; pb.recv = null;
+  pbStatus(''); $('#pbBar').hidden = true; $('#pbList').innerHTML = '';
+}
+
 function focusCam(c){
   if(focused === c) return;
   viewStopRec();
-  focused = c;
+  focused = c; pbReset();
   $('#viewVideo').srcObject = c.stream || null;
   cams.forEach(x => x.renderTile());
   viewStatus(c.status);
@@ -3146,7 +3506,7 @@ function startViewing(list){
   focusCam(cams[0]);
 }
 function stopViewing(){
-  viewActive = false; viewStopRec();
+  viewActive = false; viewStopRec(); pbReset();
   cams.forEach(c => c.destroy()); cams = []; focused = null;
   $('#viewVideo').srcObject = null; $('#connBadge').hidden = true;
 }
