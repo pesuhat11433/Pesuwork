@@ -2588,7 +2588,7 @@ var qrcode = function() {
 </div>
 
 <script>
-const APP_VER = '2026.12.22-2';
+const APP_VER = '2026.12.22-3';
 const $ = s => document.querySelector(s);
 const PREFIX = 'oldphonecam-';
 const isIOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
@@ -2745,7 +2745,8 @@ async function cloudPost(payload){
 let uploading = false;
 function cloudStatus(t){ const el = $('#cloudStatus'); el.hidden = !t; el.textContent = t || ''; }
 async function processUploads(){
-  if(uploading || !cloudOn() || !navigator.onLine) return;
+  // 只有正在「監視中」的手機才上傳；只拿來觀看的手機不會把以前測試時錄的片段傳上去
+  if(uploading || !cloudOn() || !navigator.onLine || typeof camActive === 'undefined' || !camActive) return;
   uploading = true;
   try{
     const pending = (await listMedia('cam')).filter(i => i.type === 'video' && !i.uploaded).reverse(); // 舊的先傳
