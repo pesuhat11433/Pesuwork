@@ -2395,6 +2395,11 @@ var qrcode = function() {
   .tip{background:#1d2433;border:1px solid #2c3a55;color:#c7d6f2;border-radius:12px;padding:12px;font-size:13px;line-height:1.6;margin-bottom:14px}
   .ok{color:var(--accent)} .bad{color:var(--warn)}
   details summary{cursor:pointer;color:var(--sub);font-size:14px}
+  #shareBox{position:fixed;inset:0;z-index:25;background:rgba(0,0,0,.85);display:flex;align-items:center;justify-content:center;padding:16px}
+  .sharecard{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:18px;max-width:380px;width:100%}
+  .sharetip{color:var(--sub);font-size:13px;line-height:1.6;margin:6px 0}
+  #shareQr{background:#fff;border-radius:12px;padding:10px;width:fit-content;margin:10px auto;line-height:0}
+  #shareQr img{width:220px;height:220px;image-rendering:pixelated}
   #updBar{position:fixed;left:12px;right:12px;bottom:12px;z-index:30;background:var(--accent);color:#06200f;font-weight:700;text-align:center;padding:12px;border-radius:12px;cursor:pointer;box-shadow:0 4px 20px rgba(0,0,0,.4)}
   #dim{position:fixed;inset:0;background:#000;z-index:10;display:flex;align-items:flex-end;justify-content:center;padding:30px;color:#2a2a2a;font-size:13px;cursor:none}
   #dim span{transition:opacity 1s}
@@ -2435,6 +2440,7 @@ var qrcode = function() {
         </div>
         <label class="opt" style="margin-top:12px"><input type="checkbox" id="lineOn" checked> 用 LINE 通知我（有動靜、監視器離線／恢復）</label>
         <button class="sm" id="btnTestLine">傳 LINE 測試訊息</button>
+        <button class="sm" id="btnShareCfg" style="margin-left:6px">📲 分享設定到其他手機</button>
         <div class="status" id="cloudTest"></div>
       </div>
     </details>
@@ -2571,6 +2577,15 @@ var qrcode = function() {
   <button class="full" id="btnBack">回首頁</button>
 </section>
 
+<div id="shareBox" hidden>
+  <div class="sharecard">
+    <h2 style="margin:0 0 6px">📲 用新手機掃這個 QR code</h2>
+    <p class="sharetip">用新手機的相機掃描，打開網頁後按「確定」，就會自動帶入雲端備份網址、金鑰、LINE 通知和連續錄影設定。</p>
+    <div id="shareQr"></div>
+    <div class="row"><button id="btnCopyCfg">複製設定連結</button><button id="btnCloseShare">關閉</button></div>
+    <p class="sharetip" style="color:#fbbf24">⚠️ QR code 裡有備份金鑰。拿到的人可以上傳檔案到你的雲端硬碟（看不到你的檔案），不要拍照傳給別人。設定完就關掉這個畫面。</p>
+  </div>
+</div>
 <div id="updBar" hidden>🔄 有新版本，點這裡更新</div>
 <div id="dim" hidden><span>點一下恢復畫面 · 監視持續中</span></div>
 
@@ -2588,7 +2603,7 @@ var qrcode = function() {
 </div>
 
 <script>
-const APP_VER = '2026.12.22-3';
+const APP_VER = '2026.12.22-4';
 const $ = s => document.querySelector(s);
 const PREFIX = 'oldphonecam-';
 const isIOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
@@ -3599,6 +3614,47 @@ $('#btnBack').onclick = () => {
   stopViewing();
   history.replaceState(null, '', location.pathname); show('home');
 };
+
+
+/* ---------- 分享雲端設定：用 QR code 帶到其他手機 ---------- */
+const CFG_KEYS = ['cloudUrl', 'cloudKey', 'lineOn', 'contOn', 'contCloud', 'contSched'];
+function b64urlEncode(str){ return btoa(String.fromCharCode(...new TextEncoder().encode(str))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,''); }
+function b64urlDecode(b){ b = b.replace(/-/g,'+').replace(/_/g,'/'); while(b.length % 4) b += '='; return new TextDecoder().decode(Uint8Array.from(atob(b), c => c.charCodeAt(0))); }
+function shareLink(){
+  store('cloudUrl', $('#cloudUrl').value.trim() || null); store('cloudKey', $('#cloudKey').value.trim() || null);
+  const cfg = {}; CFG_KEYS.forEach(k => { const v = store(k); if(v != null) cfg[k] = v; });
+  // 設定放在 # 後面：不會傳到網站伺服器
+  return location.href.split('#')[0] + '#setup=' + b64urlEncode(JSON.stringify(cfg));
+}
+$('#btnShareCfg').onclick = () => {
+  if(!$('#cloudUrl').value.trim() || !$('#cloudKey').value.trim()){ alert('這支手機還沒填好備份網址和金鑰'); return; }
+  const qr = qrcode(0, 'L'); qr.addData(shareLink()); qr.make();
+  $('#shareQr').innerHTML = qr.createImgTag(4, 0);
+  $('#shareBox').hidden = false;
+};
+$('#btnCopyCfg').onclick = async () => {
+  try{ await navigator.clipboard.writeText(shareLink()); $('#btnCopyCfg').textContent = '已複製 ✓'; }
+  catch(e){ prompt('複製這個連結，在新手機打開：', shareLink()); }
+};
+$('#btnCloseShare').onclick = () => { $('#shareBox').hidden = true; $('#shareQr').innerHTML = ''; $('#btnCopyCfg').textContent = '複製設定連結'; };
+// 新手機打開設定連結：問一次，套用後把網址裡的設定清掉
+(function importCfg(){
+  const m = location.hash.match(/^#setup=([A-Za-z0-9_-]+)/);
+  if(!m) return;
+  history.replaceState(null, '', location.pathname);
+  let cfg;
+  try{ cfg = JSON.parse(b64urlDecode(m[1])); }catch(e){ alert('這個設定連結無法讀取'); return; }
+  if(!cfg.cloudUrl || !/^https:\/\/script\.google\.com\//.test(cfg.cloudUrl)){ alert('這個設定連結的備份網址不正確'); return; }
+  if(!confirm('要在這支手機套用雲端備份設定嗎？\n\n備份網址：' + cfg.cloudUrl.slice(0, 60) + '…\n（含備份金鑰、LINE 通知與連續錄影設定）')) return;
+  CFG_KEYS.forEach(k => { if(cfg[k] != null) store(k, cfg[k]); });
+  $('#cloudUrl').value = store('cloudUrl') || ''; $('#cloudKey').value = store('cloudKey') || '';
+  $('#lineOn').checked = store('lineOn') !== '0';
+  ['contOn','contCloud'].forEach(id => { $('#' + id).checked = store(id) !== '0'; });
+  try{ sched = loadSched(); renderSched(); }catch(e){}
+  document.querySelector('details').open = true;
+  $('#cloudTest').innerHTML = '<span class="ok">✅ 已套用雲端設定，可以按「測試連線」確認，再填名稱和觀看密碼開始監視。</span>';
+  setTimeout(() => $('#cloudTest').scrollIntoView({ behavior: 'smooth', block: 'center' }), 300);
+})();
 
 /* ---------- 新版本檢查：每 30 分鐘看一次網頁有沒有更新 ---------- */
 async function checkUpdate(){
