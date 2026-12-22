@@ -2395,6 +2395,7 @@ var qrcode = function() {
   .tip{background:#1d2433;border:1px solid #2c3a55;color:#c7d6f2;border-radius:12px;padding:12px;font-size:13px;line-height:1.6;margin-bottom:14px}
   .ok{color:var(--accent)} .bad{color:var(--warn)}
   details summary{cursor:pointer;color:var(--sub);font-size:14px}
+  #updBar{position:fixed;left:12px;right:12px;bottom:12px;z-index:30;background:var(--accent);color:#06200f;font-weight:700;text-align:center;padding:12px;border-radius:12px;cursor:pointer;box-shadow:0 4px 20px rgba(0,0,0,.4)}
   #dim{position:fixed;inset:0;background:#000;z-index:10;display:flex;align-items:flex-end;justify-content:center;padding:30px;color:#2a2a2a;font-size:13px;cursor:none}
   #dim span{transition:opacity 1s}
   #dim.quiet span{opacity:0}
@@ -2459,6 +2460,7 @@ var qrcode = function() {
     </div>
     <div class="grid" id="homeLib"></div>
   </div>
+  <p style="text-align:center;color:#555;font-size:12px" id="verText"></p>
 </section>
 
 <!-- 監視端 -->
@@ -2569,6 +2571,7 @@ var qrcode = function() {
   <button class="full" id="btnBack">回首頁</button>
 </section>
 
+<div id="updBar" hidden>🔄 有新版本，點這裡更新</div>
 <div id="dim" hidden><span>點一下恢復畫面 · 監視持續中</span></div>
 
 <div id="player" hidden>
@@ -2585,6 +2588,7 @@ var qrcode = function() {
 </div>
 
 <script>
+const APP_VER = '2026.12.22-2';
 const $ = s => document.querySelector(s);
 const PREFIX = 'oldphonecam-';
 const isIOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
@@ -2938,7 +2942,7 @@ function createCamPeer(){
       const expect = await pinProof(code, camPin, nonce);
       if(d.proof === expect){
         authed = true; clearTimeout(kill); failCount = 0;
-        conns.push(conn); conn.send({ type: 'ok', name: camName() }); conn.send({ type: 'hb', t: Date.now() });
+        conns.push(conn); conn.send({ type: 'ok', name: camName(), ver: APP_VER }); conn.send({ type: 'hb', t: Date.now() });
         conn._call = peer.call(conn.peer, stream); updateViewers();
       }else{
         failCount++;
@@ -3306,7 +3310,7 @@ class CamView {
         if(d.type === 'challenge'){ conn.send({ type: 'auth', proof: await pinProof(this.code, this.pin, d.nonce) }); }
         else if(d.type === 'hb'){ this.lastHb = Date.now(); }
         else if(d.type === 'ok'){
-          this.lastHb = Date.now();
+          this.lastHb = Date.now(); this.ver = d.ver || '';
           if(d.name && d.name !== this.name){ this.name = d.name; if(this.remember) upsertCam({ code: this.code, name: d.name }); this.renderTile(); }
           if(!this.offlineSince) this.setStatus('已連線，等待畫面…');
         }
@@ -3377,12 +3381,16 @@ function pbStatus(t){ $('#pbStatus').textContent = t || ''; }
 function pbVisible(){ return pb.segs.filter(x => !$('#pbMotionOnly').checked || x.motion); }
 $('#btnPbLoad').onclick = () => {
   if(!focused || !focused.conn || !focused.conn.open || !focused.online){ alert('還沒連上監視器'); return; }
+  if(!focused.ver){ pbStatus(`⚠️「${focused.name}」那支舊手機還在跑舊版網頁，沒有回放功能。請在舊手機按「結束」，重新整理網頁後再開始監視。`); return; }
   pb.cam = focused; pbStatus('讀取中…');
+  clearTimeout(pb.timer);
+  pb.timer = setTimeout(() => { if(!pb.segs.length && /讀取中/.test($('#pbStatus').textContent)) pbStatus('⚠️ 監視器沒有回應。可能是舊手機網頁太舊或被暫停，請在舊手機重新整理網頁後再試。'); }, 10000);
   focused.conn.send({ type: 'segList' });
 };
 $('#pbMotionOnly').onchange = () => renderPb();
 function pbOnList(cam, d){
   if(cam !== focused) return;
+  clearTimeout(pb.timer);
   pb.cam = cam;
   pb.segs = (d.segs || []).filter(x => !x.live);
   const live = (d.segs || []).find(x => x.live);
@@ -3458,11 +3466,15 @@ $('#pbNext').onclick = () => pbStep(1);
 function pbOnData(cam, d){
   const r = pb.recv; if(!r || cam !== pb.cam || d.id !== r.id) return;
   if(d.type === 'segErr'){ $('#playerBody').innerHTML = `<div class="empty" style="padding:40px 0">${d.msg}</div>`; return; }
-  if(d.type === 'segStart'){ r.n = d.n; r.mime = d.mime; r.chunks = new Array(d.n); return; }
+  if(d.type === 'segStart'){ r.n = d.n; r.mime = d.mime; r.chunks = new Array(d.n); r.start = Date.now(); return; }
   if(d.type === 'segChunk'){
     if(!r.chunks[d.i]){ r.chunks[d.i] = d.data; r.got++; }
     const pct = r.n ? Math.floor(r.got / r.n * 100) : 0;
-    const el = $('#playerBody .empty'); if(el) el.textContent = `下載中 ${pct}%…`;
+    r.start = r.start || Date.now();
+    const secs = (Date.now() - r.start) / 1000, kbps = secs > 1 ? r.got * 64 * 8 / secs : 0;
+    const left = kbps ? Math.round((r.n - r.got) * 64 * 8 / kbps) : 0;
+    const el = $('#playerBody .empty');
+    if(el) el.textContent = `下載中 ${pct}%` + (kbps ? `（約 ${(kbps / 1000).toFixed(1)} Mbps，還要 ${left} 秒）` : '…') + (secs > 8 && kbps < 1500 ? '　網路是「轉接」時會比較慢' : '');
     if(r.n && r.got === r.n){
       const blob = new Blob(r.chunks, { type: r.mime });
       pb.url = URL.createObjectURL(blob);
@@ -3587,6 +3599,20 @@ $('#btnBack').onclick = () => {
   history.replaceState(null, '', location.pathname); show('home');
 };
 
+/* ---------- 新版本檢查：每 30 分鐘看一次網頁有沒有更新 ---------- */
+async function checkUpdate(){
+  try{
+    const t = await (await fetch(location.pathname + '?v=' + Date.now(), { cache: 'no-store' })).text();
+    const m = t.match(/const APP_VER = '([^']+)'/);
+    if(m && m[1] !== APP_VER) $('#updBar').hidden = false;
+  }catch(e){}
+}
+$('#updBar').onclick = () => {
+  if(typeof camActive !== 'undefined' && camActive && !confirm('更新會先結束監視，更新完要再按一次「開始監視」。現在更新？')) return;
+  location.reload();
+};
+if(location.protocol.startsWith('http')){ setTimeout(checkUpdate, 5000); setInterval(checkUpdate, 30 * 60 * 1000); }
+
 /* ---------- 首頁 ---------- */
 let homeSrc = 'view';
 document.querySelectorAll('#homeTabs button').forEach(b => b.onclick = () => {
@@ -3634,6 +3660,7 @@ if(m){
   if(known && known.pin) $('#pinIn').value = known.pin;
 }
 renderCamList();
+$('#verText').textContent = '版本 ' + APP_VER;
 renderLib('homeLib', homeSrc);
 </script>
 
